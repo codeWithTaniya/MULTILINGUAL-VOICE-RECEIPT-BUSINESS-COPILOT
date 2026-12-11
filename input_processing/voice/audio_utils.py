@@ -7,6 +7,8 @@ from pathlib import Path
 import tempfile
 from typing import Iterator
 
+import av
+
 SUPPORTED_AUDIO_EXTENSIONS: frozenset[str] = frozenset(
     {
         ".wav",
@@ -61,7 +63,25 @@ def validate_audio_input(
             f"Unsupported audio format '{ext}'. Supported formats: {supported}"
         )
 
+    validate_audio_content(bytes(audio_bytes))
     return ext
+
+
+def validate_audio_content(audio_bytes: bytes) -> None:
+    """Verify that audio_bytes contains a valid container with at least one decodable audio frame."""
+    try:
+        with av.open(io.BytesIO(audio_bytes)) as container:
+            audio_streams = [s for s in container.streams if s.type == "audio"]
+            if not audio_streams:
+                raise AudioValidationError("No audio stream found in uploaded file.")
+            for frame in container.decode(audio=0):
+                if frame is not None:
+                    return
+            raise AudioValidationError("Audio stream contains no decodable frames.")
+    except AudioValidationError:
+        raise
+    except Exception as exc:
+        raise AudioValidationError(f"Invalid or corrupt audio content: {exc}") from exc
 
 
 def prepare_audio_stream(

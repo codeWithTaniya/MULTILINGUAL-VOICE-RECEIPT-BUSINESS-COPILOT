@@ -70,12 +70,38 @@ def test_intent_detection_multilingual():
 
 
 def test_sale_mapping_and_id_resolution(isolated_db):
+    # Pure SALE with matched customer -> includes customer_id
+    pure_sale = process_text_input("Rahul ko 2 kg rice de do.", db=isolated_db)
+    assert pure_sale.extraction.intent == "SALE"
+    assert pure_sale.id_resolution.customer_match.resolved_id == 1
+    assert pure_sale.id_resolution.product_matches[0].resolved_id == 1
+    assert pure_sale.ready_for_copilot is True
+    assert pure_sale.copilot_payload.extracted_data == {
+        "product_id": 1,
+        "quantity": 2,
+        "customer_id": 1,
+    }
+
+    # Pure SALE without customer -> customer_id not guessed or included
+    no_cust_sale = process_text_input("2 kg rice de do.", db=isolated_db)
+    assert no_cust_sale.ready_for_copilot is True
+    assert no_cust_sale.copilot_payload.extracted_data == {
+        "product_id": 1,
+        "quantity": 2,
+    }
+
+
+def test_combined_sale_and_partial_payment_preserves_payment(isolated_db):
     result = process_text_input("Rahul ko 2 kg rice de do, usne ₹50 diye hain.", db=isolated_db)
     assert result.extraction.intent == "SALE"
-    assert result.id_resolution.customer_match.resolved_id == 1
-    assert result.id_resolution.product_matches[0].resolved_id == 1
-    assert result.ready_for_copilot is True
-    assert result.copilot_payload.extracted_data == {"product_id": 1, "quantity": 2}
+    assert result.extraction.items[0].product_name == "rice"
+    assert result.extraction.items[0].quantity == Decimal("2")
+    assert result.extraction.payment.amount == Decimal("50")
+    assert result.extraction.payment.payment_method == "cash"
+    assert result.ready_for_copilot is False
+    assert result.copilot_payload is None
+    assert result.needs_clarification is True
+    assert any("partial PAYMENT" in q for q in result.clarification_questions)
 
 
 def test_payment_mapping(isolated_db):
@@ -192,11 +218,54 @@ def test_restock_missing_unit_cost_requires_clarification(isolated_db):
 def test_query_and_unknown_end_to_end(isolated_db):
     query_res = process_text_input("Kitna rice stock bacha hai?", db=isolated_db)
     assert query_res.extraction.intent == "QUERY"
-    assert query_res.ready_for_copilot is True
+    assert query_res.ready_for_copilot is False
+    assert query_res.copilot_payload is not None
     assert query_res.copilot_payload.extracted_data["intent"] == "QUERY"
+    assert any("QUERY integration is pending" in q for q in query_res.clarification_questions)
 
     unknown_res = process_text_input("Hello, how are you?", db=isolated_db)
     assert unknown_res.extraction.intent == "UNKNOWN"
     assert unknown_res.ready_for_copilot is False
     assert unknown_res.copilot_payload is None
     assert unknown_res.needs_clarification is True
+
+
+@pytest.mark.integration
+def test_real_rapidocr_integration(isolated_db):
+    import os
+    from PIL import ImageDraw
+
+    if os.getenv("RUN_REAL_INTEGRATION_TESTS") != "1":
+        pytest.skip("Set RUN_REAL_INTEGRATION_TESTS=1 to run real OCR integration test.")
+
+    img = Image.new("RGB", (400, 120), color="white")
+    draw = ImageDraw.Draw(img)
+    draw.text((20, 30), "Rice 2 kg 60", fill="black")
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+
+    result = process_receipt_input(buf.getvalue(), db=isolated_db)
+    assert result.source_type == "receipt_ocr"
+    assert result.ocr_result is not None
+    assert isinstance(result.ocr_result.raw_text, str)
+
+
+@pytest.mark.integration
+def test_real_faster_whisper_integration():
+    import os
+    import wave
+    from input_processing.voice.transcriber import transcribe_audio_bytes
+
+    if os.getenv("RUN_REAL_INTEGRATION_TESTS") != "1":
+        pytest.skip("Set RUN_REAL_INTEGRATION_TESTS=1 to run real Faster-Whisper integration test.")
+
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(16000)
+        wf.writeframes(b"\x00\x00" * 16000)
+
+    result = transcribe_audio_bytes(buf.getvalue(), filename="silence.wav")
+    assert result.original_transcript is not None
+    assert 0.0 <= result.confidence <= 1.0

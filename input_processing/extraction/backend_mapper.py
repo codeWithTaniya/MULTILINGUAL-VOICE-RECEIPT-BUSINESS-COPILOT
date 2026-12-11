@@ -37,7 +37,10 @@ def build_copilot_payload(
                 "query_text": extraction.original_text,
             },
         )
-        return payload, True, questions
+        questions.append(
+            "QUERY integration is pending compatibility confirmation with the LangGraph workflow."
+        )
+        return payload, False, questions
 
     # Multi-item receipts: preserve all items in extraction.items, but do not auto-execute
     # multiple sales/restocks against the single-product backend workflow.
@@ -66,6 +69,20 @@ def build_copilot_payload(
             "product_id": first_product_id,
             "quantity": int(qty) if qty == qty.to_integral_value() else float(qty),
         }
+        if (
+            id_resolution
+            and id_resolution.customer_match
+            and id_resolution.customer_match.status == "matched"
+            and id_resolution.customer_match.resolved_id is not None
+        ):
+            extracted_data["customer_id"] = id_resolution.customer_match.resolved_id
+
+        if extraction.payment.amount is not None:
+            questions.append(
+                "Combined SALE and partial PAYMENT detected. Payment metadata is preserved in extraction.payment, "
+                "but separate payment orchestration or clarification is required before execution."
+            )
+            return None, False, questions
 
     elif intent == "RESTOCK":
         if (

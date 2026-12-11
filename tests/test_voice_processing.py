@@ -70,10 +70,41 @@ def _reset_cache():
     clear_model_cache()
 
 
-def test_validate_audio_input_accepts_supported_extensions():
+def _generate_valid_wav_bytes() -> bytes:
+    import io
+    import wave
+
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(16000)
+        wf.writeframes(b"\x00\x00" * 1600)
+    return buf.getvalue()
+
+
+def test_validate_audio_input_accepts_supported_extensions(monkeypatch):
+    monkeypatch.setattr("input_processing.voice.audio_utils.validate_audio_content", lambda _: None)
     assert validate_audio_input(b"RIFF....", "voice_note.WAV") == ".wav"
     assert validate_audio_input(b"ID3....", "clip.mp3") == ".mp3"
     assert validate_audio_input(b"oggdata", "whatsapp.ogg") == ".ogg"
+
+
+def test_validate_audio_content_real_pyav():
+    valid_wav = _generate_valid_wav_bytes()
+    assert validate_audio_input(valid_wav, "valid.wav") == ".wav"
+
+    with pytest.raises(AudioValidationError, match="Invalid or corrupt audio content"):
+        validate_audio_input(b"not-real-audio-data", "corrupt.wav")
+
+    # Valid PNG container has a video stream, no audio stream
+    import io
+    from PIL import Image
+
+    png_buf = io.BytesIO()
+    Image.new("RGB", (10, 10), color="white").save(png_buf, format="PNG")
+    with pytest.raises(AudioValidationError, match="No audio stream"):
+        validate_audio_input(png_buf.getvalue(), "image.mp4")
 
 
 def test_validate_audio_input_rejects_invalid_inputs():
@@ -93,7 +124,8 @@ def test_validate_audio_input_rejects_invalid_inputs():
         validate_audio_input(b"123456", "clip.wav", max_bytes=4)
 
 
-def test_audio_helpers_stream_and_temp_file_cleanup():
+def test_audio_helpers_stream_and_temp_file_cleanup(monkeypatch):
+    monkeypatch.setattr("input_processing.voice.audio_utils.validate_audio_content", lambda _: None)
     stream = prepare_audio_stream(b"fake-wav-bytes", "folder/sample.wav")
     assert stream.read() == b"fake-wav-bytes"
     assert stream.name == "sample.wav"
@@ -117,7 +149,8 @@ def test_transcribe_hindi_preserves_original_script_and_timestamps():
     mock_model = _MockWhisperModel(segments, info)
 
     transcriber = VoiceTranscriber(model=mock_model)
-    result = transcriber.transcribe_bytes(b"fake-audio", "hindi_sale.wav", language_hint="hi")
+    valid_wav = _generate_valid_wav_bytes()
+    result = transcriber.transcribe_bytes(valid_wav, "hindi_sale.wav", language_hint="hi")
 
     assert isinstance(result, VoiceTranscriptionResult)
     assert result.original_transcript == "रमेश ने 2 पैकेट पार्ले-जी खरीदे"
@@ -144,7 +177,8 @@ def test_transcribe_english_returns_segments_and_confidence():
     mock_model = _MockWhisperModel(segments, info)
 
     transcriber = VoiceTranscriber(model=mock_model)
-    result = transcriber.transcribe_bytes(b"fake-audio", "restock.m4a", language_hint="en")
+    valid_wav = _generate_valid_wav_bytes()
+    result = transcriber.transcribe_bytes(valid_wav, "restock.wav", language_hint="en")
 
     assert result.original_transcript == "Add 5 kg sugar to inventory"
     assert result.detected_languages == ["en"]
@@ -170,7 +204,8 @@ def test_transcribe_hinglish_detects_code_switching_and_preserves_text():
     mock_model = _MockWhisperModel(segments, info)
 
     transcriber = VoiceTranscriber(model=mock_model)
-    result = transcriber.transcribe_bytes(b"fake-audio", "hinglish.ogg")
+    valid_wav = _generate_valid_wav_bytes()
+    result = transcriber.transcribe_bytes(valid_wav, "hinglish.wav")
 
     assert result.original_transcript == "राजू को 3 Parle-G udhaar pe de do"
     assert result.is_code_switched is True
@@ -189,7 +224,8 @@ def test_uncertain_segments_flagged_without_guessing_words():
     mock_model = _MockWhisperModel(segments, info)
 
     transcriber = VoiceTranscriber(model=mock_model)
-    result = transcriber.transcribe_bytes(b"fake-audio", "noisy.wav")
+    valid_wav = _generate_valid_wav_bytes()
+    result = transcriber.transcribe_bytes(valid_wav, "noisy.wav")
 
     assert result.original_transcript == "Suresh paid ??? rupees"
     assert result.needs_clarification is True
@@ -213,7 +249,8 @@ def test_high_no_speech_and_compression_ratio_flag_uncertainty():
         model=mock_model,
         thresholds=UncertaintyThresholds(),
     )
-    result = transcriber.transcribe_bytes(b"fake-audio", "bad_audio.mp3")
+    valid_wav = _generate_valid_wav_bytes()
+    result = transcriber.transcribe_bytes(valid_wav, "bad_audio.wav")
 
     assert result.needs_clarification is True
     assert len(result.uncertain_segments) == 2
@@ -225,7 +262,8 @@ def test_empty_transcription_sets_clarification_required():
     mock_model = _MockWhisperModel([], info)
 
     transcriber = VoiceTranscriber(model=mock_model)
-    result = transcriber.transcribe_bytes(b"silence", "silent.wav")
+    valid_wav = _generate_valid_wav_bytes()
+    result = transcriber.transcribe_bytes(valid_wav, "silent.wav")
 
     assert result.original_transcript == ""
     assert result.confidence == 0.0
@@ -252,8 +290,9 @@ def test_model_is_cached_across_requests(monkeypatch):
     )
 
     cfg = VoiceModelConfig(model_size="small", device="cpu", compute_type="int8")
-    first = transcribe_audio_bytes(b"audio-1", "one.wav", model_config=cfg)
-    second = transcribe_audio_bytes(b"audio-2", "two.wav", model_config=cfg)
+    valid_wav = _generate_valid_wav_bytes()
+    first = transcribe_audio_bytes(valid_wav, "one.wav", model_config=cfg)
+    second = transcribe_audio_bytes(valid_wav, "two.wav", model_config=cfg)
 
     assert load_count == 1
     assert first.original_transcript == "Hello"
