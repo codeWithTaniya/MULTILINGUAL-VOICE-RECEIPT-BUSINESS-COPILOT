@@ -1,0 +1,202 @@
+"""Tests for multilingual intent detection, read-only ID resolution, extraction, OCR, and voice integration."""
+
+from __future__ import annotations
+
+import io
+from decimal import Decimal
+
+import pytest
+from PIL import Image
+from sqlalchemy import create_engine
+from sqlalchemy.orm import sessionmaker
+
+import input_processing.extraction.id_resolver  # noqa: F401 - ensures backend/ is on sys.path
+from app.database.connection import Base
+from app.models.customer import Customer
+from app.models.product import Product
+from app.schemas.restock import RestockCreate
+from input_processing.extraction.intent_detector import detect_intent
+from input_processing.ocr.receipt_ocr import run_receipt_ocr
+from input_processing.pipeline import (
+    process_receipt_input,
+    process_text_input,
+    process_voice_input,
+)
+from input_processing.schemas import VoiceTranscriptionResult
+
+
+@pytest.fixture()
+def isolated_db():
+    """Create an isolated in-memory SQLite database for read-only lookup tests."""
+    engine = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False})
+    TestingSessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False)
+    Base.metadata.create_all(bind=engine)
+    db = TestingSessionLocal()
+    try:
+        db.add_all(
+            [
+                Product(id=1, name="Rice", sku="RICE-01", selling_price=Decimal("60.00"), stock_quantity=50, unit="kg"),
+                Product(id=2, name="Basmati Rice", sku="RICE-02", selling_price=Decimal("90.00"), stock_quantity=20, unit="kg"),
+                Product(id=3, name="Sugar", sku="SUG-01", selling_price=Decimal("45.00"), stock_quantity=30, unit="kg"),
+                Customer(id=1, name="Rahul", phone="9999999999"),
+                Customer(id=2, name="Amit Sharma", phone="8888888888"),
+                Customer(id=3, name="Amit Verma", phone="7777777777"),
+            ]
+        )
+        db.commit()
+        yield db
+    finally:
+        db.close()
+        engine.dispose()
+
+
+def test_intent_detection_multilingual():
+    # Hinglish
+    assert detect_intent("Rahul ko 2 kg rice de do, usne ₹50 diye hain.") == "SALE"
+    assert detect_intent("Shop mein 20 kg chawal stock karo.") == "RESTOCK"
+    assert detect_intent("Rahul ne ₹100 de diye.") == "PAYMENT"
+    assert detect_intent("Kitna rice stock bacha hai?") == "QUERY"
+    # English
+    assert detect_intent("Sell 2 kg sugar to Rahul") == "SALE"
+    assert detect_intent("Restock 10 kg sugar") == "RESTOCK"
+    assert detect_intent("Paid ₹100 for sale 5") == "PAYMENT"
+    assert detect_intent("How much rice is remaining?") == "QUERY"
+    assert detect_intent("Hello, how are you?") == "UNKNOWN"
+    # Hindi (Devanagari)
+    assert detect_intent("राहुल को 2 किलो चावल दे दो") == "SALE"
+    assert detect_intent("दुकान में 20 किलो चावल स्टॉक करो") == "RESTOCK"
+    assert detect_intent("राहुल ने ₹100 दे दिए") == "PAYMENT"
+    assert detect_intent("कितना चावल बचा है?") == "QUERY"
+
+
+def test_sale_mapping_and_id_resolution(isolated_db):
+    result = process_text_input("Rahul ko 2 kg rice de do, usne ₹50 diye hain.", db=isolated_db)
+    assert result.extraction.intent == "SALE"
+    assert result.id_resolution.customer_match.resolved_id == 1
+    assert result.id_resolution.product_matches[0].resolved_id == 1
+    assert result.ready_for_copilot is True
+    assert result.copilot_payload.extracted_data == {"product_id": 1, "quantity": 2}
+
+
+def test_payment_mapping(isolated_db):
+    result = process_text_input("Paid ₹10.00 cash for sale 5", db=isolated_db)
+    assert result.extraction.intent == "PAYMENT"
+    assert result.ready_for_copilot is True
+    assert result.copilot_payload.extracted_data == {
+        "sale_id": 5,
+        "amount": 10.0,
+        "payment_method": "cash",
+    }
+
+
+def test_restock_mapping_matches_restock_create_schema(isolated_db):
+    result = process_text_input("Shop mein 20 kg rice stock karo at ₹45.50", db=isolated_db)
+    assert result.extraction.intent == "RESTOCK"
+    assert result.ready_for_copilot is True
+    data = result.copilot_payload.extracted_data
+    validated = RestockCreate(**data)
+    assert validated.product_id == 1
+    assert validated.quantity == 20
+    assert validated.unit_cost == Decimal("45.50")
+
+
+def test_missing_and_ambiguous_database_matches(isolated_db):
+    missing = process_text_input("2 kg saffron de do", db=isolated_db)
+    assert missing.ready_for_copilot is False
+    assert missing.needs_clarification is True
+    assert missing.id_resolution.product_matches[0].status == "not_found"
+
+    ambiguous = process_text_input("Amit ne ₹100 de diye", db=isolated_db)
+    assert ambiguous.ready_for_copilot is False
+    assert ambiguous.needs_clarification is True
+    assert ambiguous.id_resolution.customer_match.status == "ambiguous"
+    assert len(ambiguous.id_resolution.customer_match.candidates) == 2
+
+
+def test_no_unintended_db_writes(isolated_db):
+    before_products = isolated_db.query(Product).count()
+    before_customers = isolated_db.query(Customer).count()
+    process_text_input("2 kg saffron de do", db=isolated_db)
+    assert isolated_db.query(Product).count() == before_products
+    assert isolated_db.query(Customer).count() == before_customers
+
+
+def test_voice_integration_low_confidence(isolated_db):
+    voice_res = VoiceTranscriptionResult(
+        original_transcript="Rahul ko 2 kg rice de do",
+        detected_languages=["hi", "en"],
+        is_code_switched=True,
+        confidence=0.45,
+        needs_clarification=True,
+        clarification_prompt="Audio was unclear. Please confirm.",
+    )
+    result = process_voice_input(voice_res, db=isolated_db)
+    assert result.source_type == "voice"
+    assert result.voice_result.original_transcript == "Rahul ko 2 kg rice de do"
+    assert result.ready_for_copilot is False
+    assert result.needs_clarification is True
+    assert "Audio was unclear. Please confirm." in result.clarification_questions
+
+
+def test_ocr_multi_item_and_uncertainty(isolated_db):
+    img = Image.new("RGB", (200, 100), color="white")
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    img_bytes = buf.getvalue()
+
+    def mock_multi_ocr(_img):
+        return (
+            [
+                ([[0, 0], [10, 0], [10, 10], [0, 10]], "Rice 2 kg 60", 0.95),
+                ([[0, 20], [10, 20], [10, 30], [0, 30]], "Sugar 1 kg 45", 0.92),
+            ],
+            0.01,
+        )
+
+    multi_res = process_receipt_input(img_bytes, db=isolated_db, ocr_engine=mock_multi_ocr)
+    assert len(multi_res.extraction.items) == 2
+    assert multi_res.ready_for_copilot is False
+    assert any("multi-item orchestration" in q for q in multi_res.clarification_questions)
+
+    def mock_uncertain_ocr(_img):
+        return (
+            [
+                ([[0, 0], [10, 0], [10, 10], [0, 10]], "Ric 2 kg ???", 0.45),
+            ],
+            0.01,
+        )
+
+    uncertain_ocr = run_receipt_ocr(img_bytes, ocr_engine=mock_uncertain_ocr)
+    assert uncertain_ocr.needs_clarification is True
+    assert "Ric 2 kg ???" in uncertain_ocr.unreadable_regions
+
+
+def test_payment_missing_sale_id_requires_clarification(isolated_db):
+    result = process_text_input("Rahul ne ₹100 de diye.", db=isolated_db)
+    assert result.extraction.intent == "PAYMENT"
+    assert result.ready_for_copilot is False
+    assert result.copilot_payload is None
+    assert result.needs_clarification is True
+    assert "payment.sale_id" in result.extraction.missing_fields
+
+
+def test_restock_missing_unit_cost_requires_clarification(isolated_db):
+    result = process_text_input("Shop mein 20 kg rice stock karo.", db=isolated_db)
+    assert result.extraction.intent == "RESTOCK"
+    assert result.ready_for_copilot is False
+    assert result.copilot_payload is None
+    assert result.needs_clarification is True
+    assert "items[0].unit_cost" in result.extraction.missing_fields
+
+
+def test_query_and_unknown_end_to_end(isolated_db):
+    query_res = process_text_input("Kitna rice stock bacha hai?", db=isolated_db)
+    assert query_res.extraction.intent == "QUERY"
+    assert query_res.ready_for_copilot is True
+    assert query_res.copilot_payload.extracted_data["intent"] == "QUERY"
+
+    unknown_res = process_text_input("Hello, how are you?", db=isolated_db)
+    assert unknown_res.extraction.intent == "UNKNOWN"
+    assert unknown_res.ready_for_copilot is False
+    assert unknown_res.copilot_payload is None
+    assert unknown_res.needs_clarification is True
