@@ -25,7 +25,7 @@ All voice, receipt OCR, and text inputs produce an `InputProcessingResult` (`inp
   "ocr_result": null,
   "extraction": {
     "source_type": "text",
-    "original_text": "Rahul ko 2 kg rice de do, usne ₹50 diye hain.",
+    "original_text": "Rahul ko 2 kg rice de do.",
     "intent": "SALE",
     "customer_name": "Rahul",
     "supplier_name": null,
@@ -42,11 +42,11 @@ All voice, receipt OCR, and text inputs produce an `InputProcessingResult` (`inp
       }
     ],
     "payment": {
-      "amount": "50",
-      "payment_method": "cash",
+      "amount": null,
+      "payment_method": null,
       "is_credit": false,
       "sale_id": null,
-      "confidence": 0.85,
+      "confidence": 1.0,
       "uncertain_fields": []
     },
     "confidence": 0.85,
@@ -80,15 +80,52 @@ All voice, receipt OCR, and text inputs produce an `InputProcessingResult` (`inp
   },
   "ready_for_copilot": true,
   "copilot_payload": {
-    "raw_input": "Rahul ko 2 kg rice de do, usne ₹50 diye hain.",
+    "raw_input": "Rahul ko 2 kg rice de do.",
     "input_type": "text",
     "extracted_data": {
       "product_id": 1,
-      "quantity": 2
+      "quantity": 2,
+      "customer_id": 1
     }
   },
   "needs_clarification": false,
   "clarification_questions": []
+}
+```
+
+### 1b. Combined SALE + Partial PAYMENT (Requires Clarification)
+
+```json
+{
+  "source_type": "text",
+  "extraction": {
+    "source_type": "text",
+    "original_text": "Rahul ko 2 kg rice de do, usne ₹50 diye hain.",
+    "intent": "SALE",
+    "customer_name": "Rahul",
+    "items": [
+      {
+        "product_name": "rice",
+        "quantity": "2",
+        "unit": "kg",
+        "confidence": 0.85
+      }
+    ],
+    "payment": {
+      "amount": "50",
+      "payment_method": null,
+      "is_credit": false,
+      "sale_id": null,
+      "confidence": 0.85
+    },
+    "needs_clarification": false
+  },
+  "ready_for_copilot": false,
+  "copilot_payload": null,
+  "needs_clarification": true,
+  "clarification_questions": [
+    "Combined SALE and partial PAYMENT detected. Payment metadata is preserved in extraction.payment, but separate payment orchestration or clarification is required before execution."
+  ]
 }
 ```
 
@@ -173,7 +210,7 @@ All voice, receipt OCR, and text inputs produce an `InputProcessingResult` (`inp
 }
 ```
 
-### 4. QUERY Intent
+### 4. QUERY Intent (Pending LangGraph Compatibility Confirmation)
 
 ```json
 {
@@ -185,7 +222,7 @@ All voice, receipt OCR, and text inputs produce an `InputProcessingResult` (`inp
     "items": [{"product_name": "rice", "confidence": 0.75}],
     "needs_clarification": false
   },
-  "ready_for_copilot": true,
+  "ready_for_copilot": false,
   "copilot_payload": {
     "raw_input": "Kitna rice stock bacha hai?",
     "input_type": "text",
@@ -194,8 +231,10 @@ All voice, receipt OCR, and text inputs produce an `InputProcessingResult` (`inp
       "query_text": "Kitna rice stock bacha hai?"
     }
   },
-  "needs_clarification": false,
-  "clarification_questions": []
+  "needs_clarification": true,
+  "clarification_questions": [
+    "QUERY integration is pending compatibility confirmation with the LangGraph workflow."
+  ]
 }
 ```
 

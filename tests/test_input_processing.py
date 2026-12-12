@@ -97,11 +97,84 @@ def test_combined_sale_and_partial_payment_preserves_payment(isolated_db):
     assert result.extraction.items[0].product_name == "rice"
     assert result.extraction.items[0].quantity == Decimal("2")
     assert result.extraction.payment.amount == Decimal("50")
-    assert result.extraction.payment.payment_method == "cash"
+    assert result.extraction.payment.payment_method is None
     assert result.ready_for_copilot is False
     assert result.copilot_payload is None
     assert result.needs_clarification is True
     assert any("partial PAYMENT" in q for q in result.clarification_questions)
+
+
+def test_payment_method_specified_vs_unspecified(isolated_db):
+    specified = process_text_input("Paid ₹250 upi for sale 5", db=isolated_db)
+    assert specified.extraction.intent == "PAYMENT"
+    assert specified.extraction.payment.payment_method == "upi"
+    assert specified.ready_for_copilot is True
+    assert specified.copilot_payload.extracted_data["payment_method"] == "upi"
+
+    unspecified = process_text_input("Paid ₹250 for sale 5", db=isolated_db)
+    assert unspecified.extraction.intent == "PAYMENT"
+    assert unspecified.extraction.payment.payment_method is None
+    assert unspecified.ready_for_copilot is False
+    assert unspecified.copilot_payload is None
+    assert unspecified.needs_clarification is True
+    assert "payment.payment_method" in unspecified.extraction.missing_fields
+
+
+def test_ambiguous_and_case_insensitive_entity_resolution(isolated_db):
+    from input_processing.extraction.id_resolver import (
+        resolve_customer_name,
+        resolve_product_name,
+    )
+
+    # Case-insensitive exact match
+    exact_ci = resolve_product_name("rIcE", db=isolated_db)
+    assert exact_ci.status == "matched"
+    assert exact_ci.resolved_id == 1
+
+    # Ambiguous product substring match (add Brown Rice so "rice" substring hits multiple if not exact, or query "mati" / "Rice" etc.)
+    isolated_db.add(Product(id=4, name="Brown Rice", sku="RICE-03", selling_price=Decimal("80.00"), stock_quantity=10, unit="kg"))
+    isolated_db.commit()
+
+    # Exact "Rice" still resolves cleanly to ID 1
+    assert resolve_product_name("Rice", db=isolated_db).resolved_id == 1
+
+    # Overlapping substring "Basmati" resolves to ID 2, while "RICE" exact matches ID 1;
+    # Querying a shared substring like "am" or "Amit" for customers hits both Amit Sharma and Amit Verma
+    ambig_cust = resolve_customer_name("Amit", db=isolated_db)
+    assert ambig_cust.status == "ambiguous"
+    assert ambig_cust.resolved_id is None
+    assert len(ambig_cust.candidates) == 2
+
+    # Overlapping product substring "i" or "ice" -> let's test "Sugar" exact vs "Saffron" not_found
+    assert resolve_product_name("Saffron", db=isolated_db).status == "not_found"
+
+
+def test_ambiguous_product_substring_matching():
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+    from input_processing.extraction.id_resolver import resolve_product_name
+
+    engine = create_engine("sqlite:///:memory:", connect_args={"check_same_thread": False})
+    TestingSessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False)
+    Base.metadata.create_all(bind=engine)
+    db = TestingSessionLocal()
+    try:
+        db.add_all(
+            [
+                Product(id=1, name="Basmati Rice", sku="RICE-B1", selling_price=Decimal("90.00"), stock_quantity=20, unit="kg"),
+                Product(id=2, name="Brown Rice", sku="RICE-B2", selling_price=Decimal("80.00"), stock_quantity=15, unit="kg"),
+            ]
+        )
+        db.commit()
+
+        match = resolve_product_name("Rice", db=db)
+        assert match.status == "ambiguous"
+        assert match.resolved_id is None
+        assert len(match.candidates) == 2
+        assert {c.name for c in match.candidates} == {"Basmati Rice", "Brown Rice"}
+    finally:
+        db.close()
+        engine.dispose()
 
 
 def test_payment_mapping(isolated_db):

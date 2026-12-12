@@ -109,7 +109,7 @@ def extract_from_text(
     sale_id_match = _SALE_ID_RE.search(cleaned)
     sale_id = int(sale_id_match.group(1)) if sale_id_match else None
     pm_match = _PAYMENT_METHOD_RE.search(cleaned)
-    payment_method = pm_match.group(1).lower() if pm_match else ("cash" if amount is not None else None)
+    payment_method = pm_match.group(1).lower() if pm_match else None
 
     payment = ExtractedPayment(
         amount=amount,
@@ -149,6 +149,9 @@ def extract_from_text(
         if payment.amount is None:
             missing_fields.append("payment.amount")
             clarification_questions.append("What is the payment amount?")
+        if not payment.payment_method:
+            missing_fields.append("payment.payment_method")
+            clarification_questions.append("What payment method was used (e.g., cash, upi, card)?")
 
     needs_clarification = bool(missing_fields or intent == "UNKNOWN")
 
