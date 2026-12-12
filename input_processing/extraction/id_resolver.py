@@ -77,23 +77,14 @@ def _match_records(
             reason=f"Multiple exact matches found for '{cleaned}'.",
         )
 
-    # 2. Case-insensitive substring match (either query in name or name in query)
+    # 2. Case-insensitive substring match: never auto-resolve partial matches;
+    # require clarification even for a single partial match (e.g., "Raj" vs "Rajesh").
     partial_matches = [
         (eid, name, extra)
         for eid, name, extra in records
         if lowered in name.strip().lower() or name.strip().lower() in lowered
     ]
-    if len(partial_matches) == 1:
-        eid, name, extra = partial_matches[0]
-        return EntityMatch(
-            query_name=cleaned,
-            status="matched",
-            resolved_id=eid,
-            candidates=[
-                EntityCandidate(entity_id=eid, name=name, match_score=0.85, extra=extra)
-            ],
-        )
-    if len(partial_matches) > 1:
+    if partial_matches:
         return EntityMatch(
             query_name=cleaned,
             status="ambiguous",
@@ -101,7 +92,7 @@ def _match_records(
                 EntityCandidate(entity_id=eid, name=name, match_score=0.85, extra=extra)
                 for eid, name, extra in partial_matches
             ],
-            reason=f"Multiple partial matches found for '{cleaned}'.",
+            reason=f"Partial match(es) found for '{cleaned}'; confirmation required.",
         )
 
     return EntityMatch(

@@ -14,8 +14,11 @@ from input_processing.schemas import (
     StructuredExtractionResult,
 )
 
-_AMOUNT_RE = re.compile(r"(?:₹|rs\.?|inr)\s*(\d+(?:\.\d{1,2})?)", re.IGNORECASE)
-_SALE_ID_RE = re.compile(r"\bsale\s*(?:id|#)?\s*(\d+)\b", re.IGNORECASE)
+_AMOUNT_RE = re.compile(
+    r"(?:₹|rs\.?|inr)\s*(\d+(?:\.\d{1,2})?)|(\d+(?:\.\d{1,2})?)\s*(?:rupees|rs\.?|inr)\b|(?:received|paid)\s+(\d+(?:\.\d{1,2})?)",
+    re.IGNORECASE,
+)
+_SALE_ID_RE = re.compile(r"\bsale\s*(?:id|number|no\.?|#)?\s*(\d+)\b", re.IGNORECASE)
 _QTY_PRODUCT_RE = re.compile(
     r"(\d+(?:\.\d+)?)\s*(kg|g|gm|gram|l|ltr|liter|litre|ml|pcs|pc|piece|pieces|packet|packets|bag|bags|box|boxes|bottle|bottles|dozen)?\s+([a-zA-Z\u0900-\u097F][a-zA-Z\u0900-\u097F\s]{1,35}?)(?=\s+(?:de\s+do|stock\s+karo|kharida|bech|sold|sell|restock|at|@|for|ke|ka|ki|mein|se|ne|ko|,|\.|$))",
     re.IGNORECASE,
@@ -105,7 +108,11 @@ def extract_from_text(
                 items.append(ExtractedItem(product_name=prod, confidence=0.75))
 
     amount_match = _AMOUNT_RE.search(cleaned)
-    amount = _to_decimal(amount_match.group(1)) if amount_match else None
+    amount = (
+        _to_decimal(next((g for g in amount_match.groups() if g is not None), None))
+        if amount_match
+        else None
+    )
     sale_id_match = _SALE_ID_RE.search(cleaned)
     sale_id = int(sale_id_match.group(1)) if sale_id_match else None
     pm_match = _PAYMENT_METHOD_RE.search(cleaned)
@@ -172,24 +179,30 @@ def extract_from_text(
 
 def extract_from_ocr_result(ocr_result: ReceiptOCRResult) -> StructuredExtractionResult:
     """Convert a ReceiptOCRResult into a StructuredExtractionResult preserving all items."""
+    intent = detect_intent(ocr_result.raw_text)
+    if intent == "UNKNOWN" and ocr_result.line_items:
+        intent = "RESTOCK" if ocr_result.supplier_name else "SALE"
+
     items: list[ExtractedItem] = []
     for line_item in ocr_result.line_items:
+        is_reliable_restock_cost = (
+            intent == "RESTOCK"
+            and line_item.confidence >= 0.70
+            and "raw_line" not in line_item.uncertain_fields
+            and "unit_price" not in line_item.uncertain_fields
+        )
         items.append(
             ExtractedItem(
                 product_name=line_item.product_name,
                 quantity=line_item.quantity,
                 unit=line_item.unit,
                 unit_price=line_item.unit_price,
-                unit_cost=line_item.unit_price,
+                unit_cost=line_item.unit_price if is_reliable_restock_cost else None,
                 line_total=line_item.line_total,
                 confidence=line_item.confidence,
                 uncertain_fields=list(line_item.uncertain_fields),
             )
         )
-
-    intent = detect_intent(ocr_result.raw_text)
-    if intent == "UNKNOWN" and items:
-        intent = "RESTOCK" if ocr_result.supplier_name else "SALE"
 
     missing_fields: list[str] = []
     clarification_questions: list[str] = []

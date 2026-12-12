@@ -33,6 +33,7 @@ _RESTOCK_PATTERNS = (
     r"\bstock\s+karo\b",
     r"\bstock\s+mein\b",
     r"\badd\s+stock\b",
+    r"\badd\s+\d+",
     r"\bmaal\s+mangao\b",
     r"\bmaal\s+aaya\b",
     r"\bpurchase\b",
@@ -96,24 +97,29 @@ def detect_intent(text: str | None) -> BusinessIntent:
 
     normalized = text.strip().lower()
 
-    # Question / stock-check queries take precedence when asking about quantities or balances.
-    if _matches_any(normalized, _QUERY_PATTERNS) or normalized.endswith("?"):
-        if _matches_any(normalized, _QUERY_PATTERNS):
-            return "QUERY"
+    has_query = _matches_any(normalized, _QUERY_PATTERNS)
+    has_restock = _matches_any(normalized, _RESTOCK_PATTERNS)
+    has_sale = _matches_any(normalized, _SALE_PATTERNS)
+    has_payment = _matches_any(normalized, _PAYMENT_PATTERNS)
 
-    if _matches_any(normalized, _RESTOCK_PATTERNS):
+    # Conflicting action intents -> UNKNOWN (require clarification)
+    if has_restock and has_sale:
+        return "UNKNOWN"
+
+    # Clear action intents take precedence over QUERY keywords (e.g. "Check stock and add 10 packets")
+    if has_restock:
         return "RESTOCK"
 
     # Sale vs Payment: if both appear (e.g., "Rahul ko 2 kg rice de do, usne ₹50 diye hain"),
     # SALE takes precedence, UNLESS "sale <id>" is just a payment reference.
-    has_sale = _matches_any(normalized, _SALE_PATTERNS)
-    has_payment = _matches_any(normalized, _PAYMENT_PATTERNS)
-
-    if has_payment and re.search(r"\bfor\s+sale\s*(?:id|#)?\s*\d+\b", normalized):
+    if has_payment and re.search(r"\bsale\s*(?:id|number|no\.?|#)?\s*\d+\b", normalized):
         return "PAYMENT"
     if has_sale:
         return "SALE"
     if has_payment:
         return "PAYMENT"
+
+    if has_query:
+        return "QUERY"
 
     return "UNKNOWN"

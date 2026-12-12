@@ -177,6 +177,107 @@ def test_ambiguous_product_substring_matching():
         engine.dispose()
 
 
+def test_mixed_intent_query_and_action_requires_clarification(isolated_db):
+    # Action commands with query keywords must resolve to the clear action
+    assert detect_intent("Check stock and add 10 packets") == "RESTOCK"
+    assert detect_intent("How many packets? Add 5 more") == "RESTOCK"
+    assert detect_intent("Add 10 Parle-G packets") == "RESTOCK"
+    assert detect_intent("How much balance is left?") == "QUERY"
+    assert detect_intent("Sold 2 Parle-G packets") == "SALE"
+    assert detect_intent("Customer paid 100 rupees") == "PAYMENT"
+
+    # Conflicting actions (RESTOCK + SALE) must return UNKNOWN and require clarification
+    conflicting = process_text_input("Sell 2 kg rice and restock 5 kg sugar", db=isolated_db)
+    assert conflicting.extraction.intent == "UNKNOWN"
+    assert conflicting.ready_for_copilot is False
+    assert conflicting.copilot_payload is None
+    assert conflicting.needs_clarification is True
+
+
+def test_sale_vs_payment_reference_regression(isolated_db):
+    p1 = process_text_input("Payment for sale number 123 received.", db=isolated_db)
+    assert p1.extraction.intent == "PAYMENT"
+    assert p1.extraction.payment.sale_id == 123
+
+    p2 = process_text_input("Sale #123 ka payment mila.", db=isolated_db)
+    assert p2.extraction.intent == "PAYMENT"
+    assert p2.extraction.payment.sale_id == 123
+
+    p3 = process_text_input("Received 500 for sale 123", db=isolated_db)
+    assert p3.extraction.intent == "PAYMENT"
+    assert p3.extraction.payment.sale_id == 123
+    assert p3.extraction.payment.amount == Decimal("500")
+
+    p4 = process_text_input("Customer paid 200 rupees for sale number 45", db=isolated_db)
+    assert p4.extraction.intent == "PAYMENT"
+    assert p4.extraction.payment.sale_id == 45
+    assert p4.extraction.payment.amount == Decimal("200")
+
+    s1 = process_text_input("Rahul ko 2 kg rice de do, usne ₹50 diye hain.", db=isolated_db)
+    assert s1.extraction.intent == "SALE"
+    assert s1.ready_for_copilot is False
+    assert s1.copilot_payload is None
+    assert s1.needs_clarification is True
+
+
+def test_partial_name_does_not_auto_resolve(isolated_db):
+    from input_processing.extraction.id_resolver import (
+        resolve_customer_name,
+        resolve_product_name,
+    )
+
+    isolated_db.add(Customer(id=4, name="Rajesh", phone="6666666666"))
+    isolated_db.commit()
+
+    # Partial customer "Raj" must NOT auto-resolve to "Rajesh"
+    raj = resolve_customer_name("Raj", db=isolated_db)
+    assert raj.status == "ambiguous"
+    assert raj.resolved_id is None
+    assert len(raj.candidates) == 1
+    assert raj.candidates[0].name == "Rajesh"
+
+    # Partial product "Basmati" must NOT auto-resolve to "Basmati Rice"
+    basmati = resolve_product_name("Basmati", db=isolated_db)
+    assert basmati.status == "ambiguous"
+    assert basmati.resolved_id is None
+    assert len(basmati.candidates) == 1
+    assert basmati.candidates[0].name == "Basmati Rice"
+
+    # Exact case-insensitive matches still resolve normally
+    assert resolve_customer_name("rajesh", db=isolated_db).resolved_id == 4
+    assert resolve_product_name("basmati rice", db=isolated_db).resolved_id == 2
+
+    # Explicit no-match customer case
+    no_cust = resolve_customer_name("Unknown Customer", db=isolated_db)
+    assert no_cust.status == "not_found"
+    assert no_cust.resolved_id is None
+
+
+def test_ocr_selling_price_not_mapped_to_unit_cost():
+    from input_processing.extraction.extractor import extract_from_ocr_result
+    from input_processing.schemas import ReceiptLineItemOCR, ReceiptOCRResult
+
+    ocr_sale = ReceiptOCRResult(
+        raw_text="Rice 2 kg 60",
+        overall_confidence=0.95,
+        line_items=[
+            ReceiptLineItemOCR(
+                line_index=0,
+                raw_line="Rice 2 kg 60",
+                product_name="Rice",
+                quantity=Decimal("2"),
+                unit="kg",
+                unit_price=Decimal("60"),
+                confidence=0.95,
+            )
+        ],
+    )
+    extracted = extract_from_ocr_result(ocr_sale)
+    assert extracted.intent == "SALE"
+    assert extracted.items[0].unit_price == Decimal("60")
+    assert extracted.items[0].unit_cost is None
+
+
 def test_payment_mapping(isolated_db):
     result = process_text_input("Paid ₹10.00 cash for sale 5", db=isolated_db)
     assert result.extraction.intent == "PAYMENT"
