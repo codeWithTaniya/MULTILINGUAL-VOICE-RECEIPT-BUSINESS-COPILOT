@@ -1,7 +1,7 @@
 
 from langgraph.graph import StateGraph, START, END
-
 from langgraph.checkpoint.memory import MemorySaver
+
 from ai.state.business_state import BusinessState
 from ai.nodes.intent_detection import detect_intent
 from ai.nodes.validation import validate_input
@@ -14,12 +14,17 @@ def route_after_validation(state: BusinessState):
     if state.get("validation_errors"):
         return "response"
 
+    # Queries are read-only, so they don't need human approval.
+    if state.get("intent") == "QUERY":
+        return "execution"
+
     return "approval"
 
 
 def route_after_approval(state: BusinessState):
     if state.get("approved") is True:
         return "execution"
+
     return "response"
 
 
@@ -40,6 +45,7 @@ def build_business_graph():
         route_after_validation,
         {
             "approval": "approval",
+            "execution": "execution",
             "response": "response"
         }
     )
