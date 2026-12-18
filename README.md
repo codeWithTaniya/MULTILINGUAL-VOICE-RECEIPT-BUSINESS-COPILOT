@@ -64,3 +64,14 @@ python tests/test_api_and_approval.py
 ```
 
 Each command runs that file directly. The tests in `test_api_and_approval.py` use an isolated in-memory SQLite database, so they do not write business records to the normal local database. The files use Python assertions and `unittest`; `pytest` is not listed in `requirements.txt`.
+
+## Testing documentation
+
+All testing documents are in the `docs` folder:
+
+- `docs/testing/test_cases.md`: 20 test cases with actual results
+- `docs/testing/test_results.md`: summary of the test run
+- `docs/testing/bug_reports.md`: bugs and observations
+- `docs/sample_data/voice_commands.md`: 37 sample commands in English, Hindi and Hinglish
+
+To repeat the manual API tests, start the server with `python -m uvicorn app.main:app`, open `http://127.0.0.1:8000/docs` and follow `docs/testing/test_cases.md`.
