@@ -95,6 +95,8 @@ def parse_receipt_lines(
             uncertain_fields.append("product_name")
         if qty is None:
             uncertain_fields.append("quantity")
+        if unit_price is None:
+            uncertain_fields.append("unit_price")
 
         items.append(
             ReceiptLineItemOCR(

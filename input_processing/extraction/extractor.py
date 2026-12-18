@@ -20,7 +20,7 @@ _AMOUNT_RE = re.compile(
 )
 _SALE_ID_RE = re.compile(r"\bsale\s*(?:id|number|no\.?|#)?\s*(\d+)\b", re.IGNORECASE)
 _QTY_PRODUCT_RE = re.compile(
-    r"(\d+(?:\.\d+)?)\s*(kg|g|gm|gram|l|ltr|liter|litre|ml|pcs|pc|piece|pieces|packet|packets|bag|bags|box|boxes|bottle|bottles|dozen)?\s+([a-zA-Z\u0900-\u097F][a-zA-Z\u0900-\u097F\s]{1,35}?)(?=\s+(?:de\s+do|stock\s+karo|kharida|bech|sold|sell|restock|at|@|for|ke|ka|ki|mein|se|ne|ko|,|\.|$))",
+    r"(\d+(?:\.\d+)?)\s*(kg|g|gm|gram|l|ltr|liter|litre|ml|pcs|pc|piece|pieces|packet|packets|bag|bags|box|boxes|bottle|bottles|dozen)?\s+([a-zA-Z\u0900-\u097F][a-zA-Z\u0900-\u097F\s]{0,35}?)(?=\s+(?:de\s+do|stock\s+karo|kharida|bech|sold|sell|restock|at|@|for|ke|ka|ki|mein|se|ne|ko|,|\.|$)|$)",
     re.IGNORECASE,
 )
 _CUSTOMER_RE = re.compile(

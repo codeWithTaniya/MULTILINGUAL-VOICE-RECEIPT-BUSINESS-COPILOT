@@ -88,9 +88,21 @@ def process_receipt_ocr_result(
     id_resolution = resolve_extraction_ids(extraction, db=db)
     payload, ready, questions = build_copilot_payload(extraction, id_resolution)
 
-    if ocr_result.needs_clarification:
+    required_fields_uncertain = any(
+        field in item.uncertain_fields
+        for item in ocr_result.line_items
+        for field in ("product_name", "quantity")
+    )
+
+    if ocr_result.needs_clarification or required_fields_uncertain:
         ready = False
         payload = None
+
+        if required_fields_uncertain:
+            questions.insert(
+                0,
+                "Some product names or quantities are uncertain. Please verify the receipt."
+            )
 
     return InputProcessingResult(
         source_type="receipt_ocr",

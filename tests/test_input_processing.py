@@ -77,19 +77,32 @@ def test_sale_mapping_and_id_resolution(isolated_db):
     assert pure_sale.id_resolution.product_matches[0].resolved_id == 1
     assert pure_sale.ready_for_copilot is True
     assert pure_sale.copilot_payload.extracted_data == {
-        "product_id": 1,
-        "quantity": 2,
-        "customer_id": 1,
+    "intent": "SALE",
+    "product_id": 1,
+    "quantity": 2,
+    "customer_id": 1,
     }
 
     # Pure SALE without customer -> customer_id not guessed or included
     no_cust_sale = process_text_input("2 kg rice de do.", db=isolated_db)
     assert no_cust_sale.ready_for_copilot is True
     assert no_cust_sale.copilot_payload.extracted_data == {
-        "product_id": 1,
-        "quantity": 2,
-    }
+    "intent": "SALE",
+    "product_id": 1,
+    "quantity": 2,
+}
 
+def test_fractional_sale_quantity_requires_clarification(isolated_db):
+    result = process_text_input("Sell 0.5 kg rice", db=isolated_db)
+
+    assert result.extraction.intent == "SALE"
+    assert result.ready_for_copilot is False
+    assert result.copilot_payload is None
+    assert result.needs_clarification is True
+    assert any(
+        "SALE quantity must be a whole number" in question
+        for question in result.clarification_questions
+    )
 
 def test_combined_sale_and_partial_payment_preserves_payment(isolated_db):
     result = process_text_input("Rahul ko 2 kg rice de do, usne ₹50 diye hain.", db=isolated_db)
@@ -283,10 +296,11 @@ def test_payment_mapping(isolated_db):
     assert result.extraction.intent == "PAYMENT"
     assert result.ready_for_copilot is True
     assert result.copilot_payload.extracted_data == {
-        "sale_id": 5,
-        "amount": 10.0,
-        "payment_method": "cash",
-    }
+    "intent": "PAYMENT",
+    "sale_id": 5,
+    "amount": "10.00",
+    "payment_method": "cash",
+}
 
 
 def test_restock_mapping_matches_restock_create_schema(isolated_db):
@@ -392,17 +406,16 @@ def test_restock_missing_unit_cost_requires_clarification(isolated_db):
 def test_query_and_unknown_end_to_end(isolated_db):
     query_res = process_text_input("Kitna rice stock bacha hai?", db=isolated_db)
     assert query_res.extraction.intent == "QUERY"
-    assert query_res.ready_for_copilot is False
+    assert query_res.ready_for_copilot is True
+    assert query_res.copilot_payload.extracted_data["intent"] == "QUERY"
     assert query_res.copilot_payload is not None
     assert query_res.copilot_payload.extracted_data["intent"] == "QUERY"
-    assert any("QUERY integration is pending" in q for q in query_res.clarification_questions)
 
     unknown_res = process_text_input("Hello, how are you?", db=isolated_db)
     assert unknown_res.extraction.intent == "UNKNOWN"
     assert unknown_res.ready_for_copilot is False
     assert unknown_res.copilot_payload is None
     assert unknown_res.needs_clarification is True
-
 
 @pytest.mark.integration
 def test_real_rapidocr_integration(isolated_db):
@@ -443,3 +456,36 @@ def test_real_faster_whisper_integration():
     result = transcribe_audio_bytes(buf.getvalue(), filename="silence.wav")
     assert result.original_transcript is not None
     assert 0.0 <= result.confidence <= 1.0
+
+@pytest.mark.parametrize("uncertain_field", ["product_name", "quantity"])
+def test_uncertain_ocr_fields_block_copilot(isolated_db, uncertain_field):
+    from input_processing.pipeline import process_receipt_ocr_result
+    from input_processing.schemas import ReceiptLineItemOCR, ReceiptOCRResult
+
+    ocr_result = ReceiptOCRResult(
+        raw_text="Rice 2 kg 60",
+        overall_confidence=0.95,
+        line_items=[
+            ReceiptLineItemOCR(
+                line_index=0,
+                raw_line="Rice 2 kg 60",
+                product_name="Rice",
+                quantity=Decimal("2"),
+                unit="kg",
+                unit_price=Decimal("60"),
+                confidence=0.95,
+                uncertain_fields=[uncertain_field],
+            )
+        ],
+        needs_clarification=False,
+    )
+
+    result = process_receipt_ocr_result(ocr_result, db=isolated_db)
+
+    assert result.ready_for_copilot is False
+    assert result.copilot_payload is None
+    assert result.needs_clarification is True
+    assert any(
+        "product names or quantities are uncertain" in question
+        for question in result.clarification_questions
+    )
