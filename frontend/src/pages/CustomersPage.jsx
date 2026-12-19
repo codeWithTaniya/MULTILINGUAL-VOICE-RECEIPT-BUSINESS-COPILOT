@@ -1,19 +1,6 @@
 import { useEffect, useState } from 'react';
 import { fetchCustomers } from '../services/api';
 
-function pickNumber(obj, keys) {
-  if (!obj || typeof obj !== 'object') return null;
-  for (let i = 0; i < keys.length; i += 1) {
-    const key = keys[i];
-    const val = obj[key];
-    if (typeof val === 'number' && !Number.isNaN(val)) return val;
-    if (typeof val === 'string' && val.trim() !== '' && !Number.isNaN(Number(val))) {
-      return Number(val);
-    }
-  }
-  return null;
-}
-
 export default function CustomersPage() {
   const [customers, setCustomers] = useState([]);
   const [search, setSearch] = useState('');
@@ -27,7 +14,11 @@ export default function CustomersPage() {
       const data = await fetchCustomers();
       setCustomers(Array.isArray(data) ? data : []);
     } catch (err) {
-      setError(err && err.message ? err.message : 'Failed to load customers');
+      setError(
+        err && err.message
+          ? err.message
+          : 'Could not load customers from the server. Please try again.'
+      );
     } finally {
       setLoading(false);
     }
@@ -54,32 +45,46 @@ export default function CustomersPage() {
       <div className="page-header">
         <div>
           <h2>Customers</h2>
-          <p>Customer list and pending udhaar balances from backend.</p>
+          <p>Registered shop customers from the backend.</p>
         </div>
-        <button type="button" className="secondary-btn" onClick={loadCustomers}>
-          Refresh
+        <button
+          type="button"
+          className="secondary-btn"
+          onClick={loadCustomers}
+          disabled={loading}
+        >
+          {loading ? 'Refreshing...' : 'Refresh'}
         </button>
       </div>
 
-      {loading ? <div className="info-box">Loading customers...</div> : null}
+      {loading ? (
+        <div className="info-box" role="status">
+          Loading customers...
+        </div>
+      ) : null}
 
-      {error ? (
-        <div className="error-box">
-          <strong>Backend error:</strong> {error}
+      {!loading && error ? (
+        <div className="error-box" role="alert">
+          <strong>Unable to load customers:</strong> {error}
+          <p className="small-note">
+            Verify FastAPI is running on http://127.0.0.1:8000 and click Refresh to try again.
+          </p>
         </div>
       ) : null}
 
       {!loading && !error ? (
         <div className="card">
-          <div className="card-header">
+          <div className="card-header" style={{ flexWrap: 'wrap', gap: '12px' }}>
             <h3>Customers ({filteredCustomers.length})</h3>
             <input
               type="text"
               placeholder="Search name or phone..."
+              aria-label="Search customers"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               style={{
-                maxWidth: '240px',
+                width: '100%',
+                maxWidth: '260px',
                 padding: '8px 12px',
                 borderRadius: '8px',
                 border: '1px solid #d1d5db',
@@ -87,8 +92,19 @@ export default function CustomersPage() {
             />
           </div>
 
-          {filteredCustomers.length === 0 ? (
-            <p className="empty-text">No customers found.</p>
+          {customers.length === 0 ? (
+            <p className="empty-text">No customers found yet.</p>
+          ) : filteredCustomers.length === 0 ? (
+            <div className="empty-text">
+              <p>No customers match &ldquo;{search.trim()}&rdquo;.</p>
+              <button
+                type="button"
+                className="link-btn"
+                onClick={() => setSearch('')}
+              >
+                Clear search
+              </button>
+            </div>
           ) : (
             <div className="table-wrap">
               <table>
@@ -96,7 +112,6 @@ export default function CustomersPage() {
                   <tr>
                     <th>Customer</th>
                     <th>Phone</th>
-                    <th>Pending Dues</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -109,13 +124,6 @@ export default function CustomersPage() {
                       (customer &&
                         (customer.phone || customer.phone_number || customer.mobile)) ||
                       '—';
-                    const due = pickNumber(customer, [
-                      'udhaar_balance',
-                      'pending_dues',
-                      'outstanding_balance',
-                      'due_amount',
-                      'balance',
-                    ]);
 
                     return (
                       <tr key={customer && customer.id != null ? customer.id : idx}>
@@ -123,11 +131,6 @@ export default function CustomersPage() {
                           <strong>{name}</strong>
                         </td>
                         <td>{phone}</td>
-                        <td>
-                          <span className="badge">
-                            {due !== null ? '₹' + due.toLocaleString('en-IN') : '—'}
-                          </span>
-                        </td>
                       </tr>
                     );
                   })}

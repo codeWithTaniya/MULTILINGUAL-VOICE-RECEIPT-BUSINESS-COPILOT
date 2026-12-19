@@ -15,34 +15,69 @@ function pickFirstNumber(obj, keys) {
   return null;
 }
 
+function getErrorMessage(reason, fallback) {
+  if (!reason) return fallback;
+  if (typeof reason === 'string') return reason;
+  if (reason.message) return reason.message;
+  return fallback;
+}
+
 export default function DashboardPage({ onNavigate }) {
   const [products, setProducts] = useState([]);
   const [customers, setCustomers] = useState([]);
   const [transactions, setTransactions] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState('');
+  const [sectionErrors, setSectionErrors] = useState({
+    products: '',
+    customers: '',
+    transactions: '',
+  });
 
   async function loadDashboardData() {
     setLoading(true);
-    setError('');
-    try {
-      const results = await Promise.all([
-        fetchProducts(),
-        fetchCustomers(),
-        fetchTransactions(),
-      ]);
-      const prodData = results[0];
-      const custData = results[1];
-      const txData = results[2];
+    setSectionErrors({
+      products: '',
+      customers: '',
+      transactions: '',
+    });
 
-      setProducts(Array.isArray(prodData) ? prodData : []);
-      setCustomers(Array.isArray(custData) ? custData : []);
-      setTransactions(Array.isArray(txData) ? txData : []);
-    } catch (err) {
-      setError(err && err.message ? err.message : 'Failed to load dashboard data');
-    } finally {
-      setLoading(false);
+    const results = await Promise.allSettled([
+      fetchProducts(),
+      fetchCustomers(),
+      fetchTransactions(),
+    ]);
+
+    const nextErrors = {
+      products: '',
+      customers: '',
+      transactions: '',
+    };
+
+    const [prodRes, custRes, txRes] = results;
+
+    if (prodRes.status === 'fulfilled') {
+      setProducts(Array.isArray(prodRes.value) ? prodRes.value : []);
+    } else {
+      setProducts([]);
+      nextErrors.products = getErrorMessage(prodRes.reason, 'Could not load products.');
     }
+
+    if (custRes.status === 'fulfilled') {
+      setCustomers(Array.isArray(custRes.value) ? custRes.value : []);
+    } else {
+      setCustomers([]);
+      nextErrors.customers = getErrorMessage(custRes.reason, 'Could not load customers.');
+    }
+
+    if (txRes.status === 'fulfilled') {
+      setTransactions(Array.isArray(txRes.value) ? txRes.value : []);
+    } else {
+      setTransactions([]);
+      nextErrors.transactions = getErrorMessage(txRes.reason, 'Could not load transactions.');
+    }
+
+    setSectionErrors(nextErrors);
+    setLoading(false);
   }
 
   useEffect(() => {
@@ -65,24 +100,28 @@ export default function DashboardPage({ onNavigate }) {
     return qty !== null ? acc + qty : acc;
   }, 0);
 
-  const totalPendingDues = customers.reduce((acc, c) => {
-    const due = pickFirstNumber(c, [
-      'udhaar_balance',
-      'pending_dues',
-      'outstanding_balance',
-      'due_amount',
-      'balance',
-    ]);
-    return due !== null ? acc + due : acc;
-  }, 0);
-
   const recentTransactions = transactions.slice(0, 5);
 
-  const totalSalesDisplay =
-    saleTransactions.length > 0 ? '₹' + totalSalesAmount.toLocaleString('en-IN') : '—';
-  const stockDisplay = products.length > 0 ? totalStockUnits + ' units' : '—';
-  const duesDisplay =
-    customers.length > 0 ? '₹' + totalPendingDues.toLocaleString('en-IN') : '—';
+  const hasTxError = Boolean(sectionErrors.transactions);
+  const hasProdError = Boolean(sectionErrors.products);
+  const hasCustError = Boolean(sectionErrors.customers);
+  const hasAnyError = hasTxError || hasProdError || hasCustError;
+
+  const totalSalesDisplay = hasTxError
+    ? 'Unavailable'
+    : saleTransactions.length > 0
+      ? '₹' + totalSalesAmount.toLocaleString('en-IN')
+      : '—';
+
+  const transactionsCountDisplay = hasTxError ? 'Unavailable' : transactions.length;
+
+  const stockDisplay = hasProdError
+    ? 'Unavailable'
+    : products.length > 0
+      ? totalStockUnits + ' units'
+      : '—';
+
+  const customersCountDisplay = hasCustError ? 'Unavailable' : customers.length;
 
   function handleViewAll() {
     if (typeof onNavigate === 'function') {
@@ -95,46 +134,67 @@ export default function DashboardPage({ onNavigate }) {
       <div className="page-header">
         <div>
           <h2>Dashboard</h2>
-          <p>Quick view of sales, stock, dues, and recent activity.</p>
+          <p>Quick view of sales, stock, customers, and recent activity.</p>
         </div>
-        <button type="button" className="secondary-btn" onClick={loadDashboardData}>
-          Refresh
+        <button
+          type="button"
+          className="secondary-btn"
+          onClick={loadDashboardData}
+          disabled={loading}
+        >
+          {loading ? 'Refreshing...' : 'Refresh'}
         </button>
       </div>
 
-      {loading ? <div className="info-box">Loading dashboard data...</div> : null}
+      {loading ? (
+        <div className="info-box" role="status">
+          Loading dashboard data...
+        </div>
+      ) : null}
 
-      {error ? (
-        <div className="error-box">
-          <strong>Backend error:</strong> {error}
+      {!loading && hasAnyError ? (
+        <div className="error-box" role="alert">
+          <strong>Some dashboard data could not be loaded:</strong>
+          <ul className="small-note">
+            {hasProdError ? <li>Products: {sectionErrors.products}</li> : null}
+            {hasCustError ? <li>Customers: {sectionErrors.customers}</li> : null}
+            {hasTxError ? <li>Transactions: {sectionErrors.transactions}</li> : null}
+          </ul>
           <p className="small-note">
-            Make sure FastAPI backend is running on http://127.0.0.1:8000.
+            Working sections remain visible. Verify FastAPI is running on http://127.0.0.1:8000 if
+            needed.
           </p>
         </div>
       ) : null}
 
-      {!loading && !error ? (
+      {!loading ? (
         <div className="page">
           <div className="stats-grid">
             <StatCard
               title="Total Sales"
               value={totalSalesDisplay}
-              subtitle="From recorded sale transactions"
+              subtitle={
+                hasTxError ? 'Transactions endpoint failed' : 'From recorded sale transactions'
+              }
             />
             <StatCard
               title="Total Transactions"
-              value={transactions.length}
+              value={transactionsCountDisplay}
               subtitle="Sales, payments & restocks"
             />
             <StatCard
               title="Available Stock"
               value={stockDisplay}
-              subtitle={products.length + ' products listed'}
+              subtitle={
+                hasProdError ? 'Products endpoint failed' : products.length + ' products listed'
+              }
             />
             <StatCard
-              title="Pending Customer Dues"
-              value={duesDisplay}
-              subtitle={customers.length + ' customers'}
+              title="Customers"
+              value={customersCountDisplay}
+              subtitle={
+                hasCustError ? 'Customers endpoint failed' : 'Registered shop customers'
+              }
             />
           </div>
 
@@ -146,7 +206,11 @@ export default function DashboardPage({ onNavigate }) {
               </button>
             </div>
 
-            {recentTransactions.length === 0 ? (
+            {hasTxError ? (
+              <p className="empty-text">
+                Unable to load recent transactions right now ({sectionErrors.transactions}).
+              </p>
+            ) : recentTransactions.length === 0 ? (
               <p className="empty-text">No transactions found yet.</p>
             ) : (
               <div className="table-wrap">

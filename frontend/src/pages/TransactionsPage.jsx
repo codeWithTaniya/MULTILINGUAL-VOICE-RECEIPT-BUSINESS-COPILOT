@@ -27,7 +27,11 @@ export default function TransactionsPage() {
       const data = await fetchTransactions();
       setTransactions(Array.isArray(data) ? data : []);
     } catch (err) {
-      setError(err && err.message ? err.message : 'Failed to load transactions');
+      setError(
+        err && err.message
+          ? err.message
+          : 'Could not load transactions from the server. Please try again.'
+      );
     } finally {
       setLoading(false);
     }
@@ -48,31 +52,44 @@ export default function TransactionsPage() {
       <div className="page-header">
         <div>
           <h2>Transactions</h2>
-          <p>Sales, customer payments, and restock records from backend.</p>
+          <p>Sales, customer payments, and restock records from the backend.</p>
         </div>
-        <button type="button" className="secondary-btn" onClick={loadTransactions}>
-          Refresh
+        <button
+          type="button"
+          className="secondary-btn"
+          onClick={loadTransactions}
+          disabled={loading}
+        >
+          {loading ? 'Refreshing...' : 'Refresh'}
         </button>
       </div>
 
-      {loading ? <div className="info-box">Loading transactions...</div> : null}
+      {loading ? (
+        <div className="info-box" role="status">
+          Loading transactions...
+        </div>
+      ) : null}
 
-      {error ? (
-        <div className="error-box">
-          <strong>Backend error:</strong> {error}
+      {!loading && error ? (
+        <div className="error-box" role="alert">
+          <strong>Unable to load transactions:</strong> {error}
+          <p className="small-note">
+            Verify FastAPI is running on http://127.0.0.1:8000 and click Refresh to try again.
+          </p>
         </div>
       ) : null}
 
       {!loading && !error ? (
         <div className="card">
-          <div className="card-header">
+          <div className="card-header" style={{ flexWrap: 'wrap', gap: '12px' }}>
             <h3>History ({filtered.length})</h3>
             <select
               value={typeFilter}
               onChange={(e) => setTypeFilter(e.target.value)}
               aria-label="Filter transactions by type"
               style={{
-                maxWidth: '200px',
+                width: '100%',
+                maxWidth: '220px',
                 padding: '8px 12px',
                 borderRadius: '8px',
                 border: '1px solid #d1d5db',
@@ -86,8 +103,19 @@ export default function TransactionsPage() {
             </select>
           </div>
 
-          {filtered.length === 0 ? (
-            <p className="empty-text">No transactions found.</p>
+          {transactions.length === 0 ? (
+            <p className="empty-text">No transactions recorded yet.</p>
+          ) : filtered.length === 0 ? (
+            <div className="empty-text">
+              <p>No transactions found for the selected filter.</p>
+              <button
+                type="button"
+                className="link-btn"
+                onClick={() => setTypeFilter('ALL')}
+              >
+                Show all types
+              </button>
+            </div>
           ) : (
             <div className="table-wrap">
               <table>
