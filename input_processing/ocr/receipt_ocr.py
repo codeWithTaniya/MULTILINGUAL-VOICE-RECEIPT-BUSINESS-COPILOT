@@ -131,13 +131,17 @@ def run_receipt_ocr(
 
     # RapidOCR returns either an object with .boxes/.txts/.scores or a tuple (results, elapse)
     entries: list[tuple[list[list[float]], str, float]] = []
-    if hasattr(result, "txts") and result.txts:
-        boxes = getattr(result, "boxes", None) or [[] for _ in result.txts]
-        scores = getattr(result, "scores", None) or [0.0 for _ in result.txts]
+    if hasattr(result, "txts") and result.txts is not None and len(result.txts) > 0:
+        boxes = getattr(result, "boxes", None)
+        scores = getattr(result, "scores", None)
+        if boxes is None:
+            boxes = [[] for _ in result.txts]
+        if scores is None:
+            scores = [0.0 for _ in result.txts]
         for box, txt, score in zip(boxes, result.txts, scores):
             bbox_list = box.tolist() if hasattr(box, "tolist") else list(box)
             entries.append((bbox_list, str(txt), float(score)))
-    elif isinstance(result, tuple) and result[0]:
+    elif isinstance(result, tuple) and result[0] is not None and len(result[0]) > 0:
         for item in result[0]:
             if len(item) >= 3:
                 bbox, txt, score = item[0], item[1], item[2]

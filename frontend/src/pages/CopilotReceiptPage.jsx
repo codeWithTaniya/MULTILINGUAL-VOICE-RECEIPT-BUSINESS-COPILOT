@@ -1,5 +1,9 @@
-import { useState } from 'react';
-import { approveCopilotThread, runCopilotCommand } from '../services/api';
+﻿import { useState } from 'react';
+import {
+  approveCopilotThread,
+  runCopilotCommand,
+  uploadReceipt,
+} from '../services/api';
 
 function extractThreadId(data) {
   if (!data || typeof data !== 'object') return '';
@@ -14,8 +18,9 @@ function extractThreadId(data) {
 export default function CopilotReceiptPage() {
   const [inputType, setInputType] = useState('text');
   const [rawInput, setRawInput] = useState('');
-  const [receiptFileName, setReceiptFileName] = useState('');
+  const [receiptFile, setReceiptFile] = useState(null);
   const [extractedJsonText, setExtractedJsonText] = useState('');
+  const [receiptPreview, setReceiptPreview] = useState(null);
   const [result, setResult] = useState(null);
   const [threadId, setThreadId] = useState('');
   const [loading, setLoading] = useState(false);
@@ -25,22 +30,24 @@ export default function CopilotReceiptPage() {
 
   function handleFileChange(e) {
     const file = e.target.files && e.target.files[0];
-    if (!file) {
-      setReceiptFileName('');
-      return;
-    }
-    setReceiptFileName(file.name);
-    if (!rawInput.trim()) {
-      setRawInput('Receipt uploaded: ' + file.name);
-    }
+    setReceiptFile(file || null);
+    setReceiptPreview(null);
+    setResult(null);
+    setThreadId('');
+    setError('');
+    setStatusMessage('');
   }
 
   async function handleSubmit(e) {
     e.preventDefault();
     setError('');
     setStatusMessage('');
+    setResult(null);
+    setReceiptPreview(null);
+    setThreadId('');
 
     let parsedExtracted = null;
+
     if (extractedJsonText.trim()) {
       try {
         parsedExtracted = JSON.parse(extractedJsonText);
@@ -50,8 +57,26 @@ export default function CopilotReceiptPage() {
       }
     }
 
+    if (inputType === 'receipt' && receiptFile) {
+      setLoading(true);
+      try {
+        const preview = await uploadReceipt(receiptFile);
+        setReceiptPreview(preview);
+        setStatusMessage(
+          preview.ready_for_copilot
+            ? 'Receipt processed. Review the extracted information before confirming.'
+            : 'Receipt processed, but clarification is required before continuing.'
+        );
+      } catch (err) {
+        setError(err && err.message ? err.message : 'Failed to process receipt');
+      } finally {
+        setLoading(false);
+      }
+      return;
+    }
+
     if (!rawInput.trim() && !parsedExtracted) {
-      setError('Please enter a voice/text command or receipt details.');
+      setError('Please enter a voice/text command or select a receipt image.');
       return;
     }
 
@@ -77,16 +102,52 @@ export default function CopilotReceiptPage() {
     }
   }
 
+  async function handleConfirmReceipt() {
+    const payload = receiptPreview && receiptPreview.copilot_payload;
+
+    if (!payload) {
+      setError('No valid Copilot payload is available.');
+      return;
+    }
+
+    setLoading(true);
+    setError('');
+    setStatusMessage('');
+
+    try {
+      const response = await runCopilotCommand({
+        rawInput: payload.raw_input,
+        inputType: payload.input_type,
+        extractedData: payload.extracted_data,
+      });
+
+      setResult(response);
+      const nextThreadId = extractThreadId(response);
+      setThreadId(nextThreadId);
+      setStatusMessage(
+        nextThreadId
+          ? 'Receipt details submitted. Approval is pending.'
+          : 'Copilot request completed.'
+      );
+    } catch (err) {
+      setError(err && err.message ? err.message : 'Failed to submit receipt details');
+    } finally {
+      setLoading(false);
+    }
+  }
+
   async function handleApprove() {
     if (!threadId.trim()) return;
+
     setApproving(true);
     setError('');
     setStatusMessage('');
+
     try {
       const response = await approveCopilotThread(threadId.trim());
       setResult(response);
       setThreadId(extractThreadId(response));
-      setStatusMessage('Approved and sent to backend.');
+      setStatusMessage('Approval response received from backend.');
     } catch (err) {
       setError(err && err.message ? err.message : 'Failed to approve thread');
     } finally {
@@ -99,7 +160,7 @@ export default function CopilotReceiptPage() {
       <div className="page-header">
         <div>
           <h2>Voice / Receipt Copilot</h2>
-          <p>Send shopkeeper commands or receipt details to the FastAPI copilot backend.</p>
+          <p>Send shopkeeper commands or upload receipts for OCR and extraction.</p>
         </div>
       </div>
 
@@ -117,48 +178,53 @@ export default function CopilotReceiptPage() {
           </select>
         </div>
 
-        <div className="form-group">
-          <label htmlFor="rawInput">Command / Transcript / Note</label>
-          <textarea
-            id="rawInput"
-            rows={3}
-            placeholder="Example: Ramesh ko 2 packet chawal udhaar diya 120 rupees"
-            value={rawInput}
-            onChange={(e) => setRawInput(e.target.value)}
-          />
-        </div>
-
-        {inputType === 'receipt' ? (
+        {inputType !== 'receipt' ? (
+          <div className="form-group">
+            <label htmlFor="rawInput">Command / Transcript / Note</label>
+            <textarea
+              id="rawInput"
+              rows={3}
+              placeholder="Example: Ramesh ko 2 packet chawal udhaar diya 120 rupees"
+              value={rawInput}
+              onChange={(e) => setRawInput(e.target.value)}
+            />
+          </div>
+        ) : (
           <>
             <div className="form-group">
-              <label htmlFor="receiptFile">Receipt Image (optional reference)</label>
+              <label htmlFor="receiptFile">Receipt Image</label>
               <input
                 id="receiptFile"
                 type="file"
-                accept="image/*"
+                accept=".jpg,.jpeg,.png,.bmp,.webp,.tif,.tiff"
                 onChange={handleFileChange}
               />
-              {receiptFileName ? (
-                <span className="small-note">Selected: {receiptFileName}</span>
+              {receiptFile ? (
+                <span className="small-note">Selected: {receiptFile.name}</span>
               ) : null}
+              <span className="small-note">Maximum file size: 10 MB.</span>
             </div>
 
             <div className="form-group">
-              <label htmlFor="extractedJson">Extracted Receipt JSON (optional)</label>
+              <label htmlFor="extractedJson">Manual Extracted JSON (optional)</label>
               <textarea
                 id="extractedJson"
                 rows={3}
-                placeholder='{"vendor": "Distributor", "total": 500}'
+                placeholder='{"intent": "RESTOCK", "product_id": 1, "quantity": 5, "unit_cost": "7"}'
                 value={extractedJsonText}
                 onChange={(e) => setExtractedJsonText(e.target.value)}
               />
             </div>
           </>
-        ) : null}
+        )}
 
         <div>
           <button type="submit" className="primary-btn" disabled={loading}>
-            {loading ? 'Sending...' : 'Run Copilot'}
+            {loading
+              ? 'Processing...'
+              : inputType === 'receipt' && receiptFile
+                ? 'Upload & Process Receipt'
+                : 'Run Copilot'}
           </button>
         </div>
       </form>
@@ -170,6 +236,39 @@ export default function CopilotReceiptPage() {
       ) : null}
 
       {statusMessage ? <div className="status-box">{statusMessage}</div> : null}
+
+      {receiptPreview ? (
+        <div className="response-box">
+          <strong>Receipt OCR Preview</strong>
+          <p>
+            Ready for Copilot: {receiptPreview.ready_for_copilot ? 'Yes' : 'No'}
+          </p>
+
+          {receiptPreview.clarification_questions?.length > 0 ? (
+            <>
+              <strong>Clarification required</strong>
+              <ul>
+                {receiptPreview.clarification_questions.map((question, index) => (
+                  <li key={index}>{question}</li>
+                ))}
+              </ul>
+            </>
+          ) : null}
+
+          <pre>{JSON.stringify(receiptPreview, null, 2)}</pre>
+
+          {receiptPreview.ready_for_copilot && receiptPreview.copilot_payload ? (
+            <button
+              type="button"
+              className="primary-btn"
+              onClick={handleConfirmReceipt}
+              disabled={loading}
+            >
+              {loading ? 'Submitting...' : 'Confirm Details & Send to Copilot'}
+            </button>
+          ) : null}
+        </div>
+      ) : null}
 
       {threadId ? (
         <div className="card">

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+﻿import { useEffect, useState } from 'react';
 import StatCard from '../components/StatCard';
 import { fetchCustomers, fetchProducts, fetchTransactions } from '../services/api';
 
@@ -95,11 +95,6 @@ export default function DashboardPage({ onNavigate }) {
     return amt !== null ? acc + amt : acc;
   }, 0);
 
-  const totalStockUnits = products.reduce((acc, p) => {
-    const qty = pickFirstNumber(p, ['stock_quantity', 'stock', 'quantity', 'available_stock']);
-    return qty !== null ? acc + qty : acc;
-  }, 0);
-
   const recentTransactions = transactions.slice(0, 5);
 
   const hasTxError = Boolean(sectionErrors.transactions);
@@ -110,16 +105,14 @@ export default function DashboardPage({ onNavigate }) {
   const totalSalesDisplay = hasTxError
     ? 'Unavailable'
     : saleTransactions.length > 0
-      ? '₹' + totalSalesAmount.toLocaleString('en-IN')
-      : '—';
+      ? 'â‚¹' + totalSalesAmount.toLocaleString('en-IN')
+      : 'â€”';
 
   const transactionsCountDisplay = hasTxError ? 'Unavailable' : transactions.length;
 
   const stockDisplay = hasProdError
     ? 'Unavailable'
-    : products.length > 0
-      ? totalStockUnits + ' units'
-      : '—';
+    : products.length;
 
   const customersCountDisplay = hasCustError ? 'Unavailable' : customers.length;
 
@@ -183,7 +176,7 @@ export default function DashboardPage({ onNavigate }) {
               subtitle="Sales, payments & restocks"
             />
             <StatCard
-              title="Available Stock"
+              title="Products in Inventory"
               value={stockDisplay}
               subtitle={
                 hasProdError ? 'Products endpoint failed' : products.length + ' products listed'
@@ -227,11 +220,11 @@ export default function DashboardPage({ onNavigate }) {
                     {recentTransactions.map((tx, idx) => {
                       const amt = pickFirstNumber(tx, ['amount', 'total_amount']);
                       const txType = (tx && (tx.transaction_type || tx.type)) || 'RECORD';
-                      const txDesc = (tx && (tx.description || tx.note)) || '—';
+                      const txDesc = (tx && (tx.description || tx.note)) || 'â€”';
                       const txDate =
                         tx && tx.created_at
                           ? new Date(tx.created_at).toLocaleString('en-IN')
-                          : '—';
+                          : 'â€”';
 
                       return (
                         <tr key={tx && tx.id != null ? tx.id : idx}>
@@ -239,7 +232,7 @@ export default function DashboardPage({ onNavigate }) {
                             <span className="badge">{txType}</span>
                           </td>
                           <td>{txDesc}</td>
-                          <td>{amt !== null ? '₹' + amt.toLocaleString('en-IN') : '—'}</td>
+                          <td>{amt !== null ? 'â‚¹' + amt.toLocaleString('en-IN') : 'â€”'}</td>
                           <td>{txDate}</td>
                         </tr>
                       );

@@ -14,6 +14,7 @@ export default defineConfig({
       '/payments': backendTarget,
       '/restocks': backendTarget,
       '/copilot': backendTarget,
+      '/receipts': backendTarget,
     },
   },
 })
