@@ -18,3 +18,10 @@
 - **OBS-01:** intent detection uses English keywords only. Hindi and Hinglish commands may return UNKNOWN. Still to be verified with the commands in docs/sample_data/voice_commands.md.
 - **OBS-02:** the products API has create and list only, with no edit or delete.
 - **OBS-03:** on the tester's Windows PC, Application Control blocked the pinned versions xxhash 4.1.0 and ormsgpack 1.13.1 ("DLL load failed"). The workaround is in the README. This is an environment issue, not a code bug.
+## BUG-01 clarification (requested in review)
+
+- **Request used:** `POST /sales/` with `{"customer_id": null, "items": [{"product_id": 1, "quantity": 1}]}`, sent twice, identical.
+- **When it happens:** only after repeating the same request. A single request creates exactly one sale.
+- **Scope tested:** `POST /sales/` in Swagger only. Sending the same `POST /copilot/run` request twice was not tested.
+- **Related:** approving the same copilot thread twice is blocked correctly (TC-19 Part A).
+- **Note:** an identical repeat can be a legitimate sale, so this may be intended behaviour. Decision left to Taniya.
