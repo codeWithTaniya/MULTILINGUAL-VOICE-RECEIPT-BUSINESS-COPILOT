@@ -38,6 +38,7 @@ class CopilotApprovalAPITests(unittest.TestCase):
             bind=self.engine, autoflush=False, autocommit=False
         )
         self.original_session_local = execution.SessionLocal
+        self.original_dependency_overrides = app.dependency_overrides.copy()
         execution.SessionLocal = self.TestSession
 
         def override_get_db():
@@ -64,6 +65,7 @@ class CopilotApprovalAPITests(unittest.TestCase):
     def tearDown(self):
         self.client.close()
         app.dependency_overrides.clear()
+        app.dependency_overrides.update(self.original_dependency_overrides)
         execution.SessionLocal = self.original_session_local
         self.engine.dispose()
 

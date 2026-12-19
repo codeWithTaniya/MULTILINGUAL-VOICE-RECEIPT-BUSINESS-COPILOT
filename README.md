@@ -4,7 +4,7 @@ A multilingual AI assistant that helps small Indian shops record sales, manage c
 
 ## Requirements
 
-- Python 3.14 (Windows instructions below use PowerShell)
+- Python 3.13.17 (verified in the review environment; Windows instructions below use PowerShell)
 - Packages listed in `requirements.txt`
 
 ## Setup on Windows (PowerShell)

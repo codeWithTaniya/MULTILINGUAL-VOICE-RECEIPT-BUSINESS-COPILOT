@@ -6,7 +6,8 @@ Branch: feature/soni-testing-docs
 
 ## Environment
 
-- Windows, Python 3.14, PowerShell
+- Soni's manual testing environment: Windows, Python 3.14, PowerShell
+- Review verification environment: Windows, Python 3.13.17, PowerShell
 - Local SQLite database. API started with `python -m uvicorn app.main:app`
 - API tested through Swagger at http://127.0.0.1:8000/docs
 - Windows blocked two compiled packages (xxhash, ormsgpack) on the test PC. Older prebuilt versions were installed (see README). This is an environment issue, not a project bug.
@@ -16,10 +17,10 @@ Branch: feature/soni-testing-docs
 | Item | Result |
 |------|--------|
 | Documented test cases | 20 |
-| Passed | 19 |
-| Passed in part | 1 (TC-19: Part A passes, Part B is a possible issue) |
+| Passed | 17 |
+| Partial | 3 (TC-13, TC-14, TC-19) |
 | Failed | 0 |
-| Automated tests | 10, all passed (4 in test_business_graph.py, 1 in test_approval_pause.py, 5 in test_api_and_approval.py) |
+| Automated tests | 10 checks passed: 9 pytest tests and 1 standalone approval-pause check |
 
 Details and exact responses are in test_cases.md.
 
@@ -39,13 +40,13 @@ Details and exact responses are in test_cases.md.
 | TC-10 | Unknown customer | Pass |
 | TC-11 | Missing quantity | Pass |
 | TC-12 | Missing payment amount | Pass |
-| TC-13 | Invalid quantity | Pass |
-| TC-14 | Invalid payment amount | Pass |
+| TC-13 | Invalid quantity | Partial |
+| TC-14 | Invalid payment amount | Partial |
 | TC-15 | Approval-required transaction | Pass |
 | TC-16 | Approved transaction | Pass |
 | TC-17 | Rejected transaction | Pass |
 | TC-18 | Transaction history | Pass |
-| TC-19 | Duplicate transaction submission | Part A pass; Part B possible issue (see bug_reports.md, BUG-01) |
+| TC-19 | Duplicate transaction submission | Part A pass; Part B observation requiring a product decision |
 | TC-20 | Incorrect or incomplete input | Pass |
 
 ## Not tested yet / known limitations
