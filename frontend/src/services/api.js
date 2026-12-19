@@ -59,3 +59,14 @@ export async function approveCopilotThread(threadId) {
   });
   return handleResponse(response);
 }
+export async function uploadReceipt(file) {
+  const formData = new FormData();
+  formData.append('file', file);
+
+  const response = await fetch('/receipts/upload', {
+    method: 'POST',
+    body: formData,
+  });
+
+  return handleResponse(response);
+}
