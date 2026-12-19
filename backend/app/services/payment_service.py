@@ -20,6 +20,12 @@ def create_payment_service(
         if not sale:
             raise ValueError("Sale not found")
 
+        amount = Decimal(str(amount))
+
+        if not amount.is_finite() or amount <= 0:
+            raise ValueError("Payment amount must be greater than zero")
+            raise ValueError("Sale not found")
+
         previous_payments = db.query(
             func.coalesce(func.sum(Payment.amount), 0)
         ).filter(

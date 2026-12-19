@@ -33,6 +33,12 @@ def create_sale_service(
 
             quantity = item["quantity"]
 
+            if isinstance(quantity, bool) or not isinstance(quantity, int):
+                raise ValueError("Sale quantity must be a whole number")
+
+            if quantity <= 0:
+                raise ValueError("Sale quantity must be greater than zero")
+
             if product.stock_quantity < quantity:
                 raise ValueError(
                     f"Insufficient stock for {product.name}"
@@ -50,7 +56,6 @@ def create_sale_service(
                 "unit_price": unit_price,
                 "line_total": line_total
             })
-
         new_sale = Sale(
             customer_id=customer_id,
             total_amount=total
